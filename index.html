@@ -1,0 +1,961 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Plasma — WebGL2 Particle Physics</title>
+<style>
+  /* ============================================================
+     ŠTÝLY — tmavé pozadie, glassmorphism panel, monospace FPS
+     ============================================================ */
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  html, body {
+    width: 100%; height: 100%;
+    overflow: hidden;
+    background: #050510;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    -webkit-user-select: none; user-select: none;
+    touch-action: none;
+  }
+
+  #glcanvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+
+  /* --- FPS počítadlo (vľavo hore) --- */
+  #fps {
+    position: fixed; top: 12px; left: 14px;
+    font-family: 'SFMono-Regular', Consolas, 'Courier New', monospace;
+    font-size: 11px; line-height: 1.5;
+    color: rgba(190, 210, 255, 0.85);
+    text-shadow: 0 0 8px rgba(80, 140, 255, 0.5);
+    pointer-events: none;
+    z-index: 10;
+    white-space: pre;
+  }
+
+  /* --- Ovládací panel (vpravo hore, glassmorphism) --- */
+  #panel {
+    position: fixed; top: 12px; right: 12px;
+    width: 250px;
+    background: rgba(16, 18, 38, 0.45);
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    border: 1px solid rgba(140, 160, 255, 0.18);
+    border-radius: 14px;
+    box-shadow: 0 8px 40px rgba(0, 0, 10, 0.55), inset 0 1px 0 rgba(255,255,255,0.07);
+    color: rgba(225, 232, 255, 0.92);
+    font-size: 12px;
+    z-index: 20;
+    overflow: hidden;
+  }
+
+  #panelHead {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 14px;
+    cursor: pointer;
+    letter-spacing: 2.5px; font-size: 11px; font-weight: 600;
+    text-transform: uppercase;
+    color: rgba(170, 195, 255, 0.95);
+  }
+  #panelHead .chev { transition: transform 0.25s ease; font-size: 10px; opacity: 0.7; }
+  #panel.collapsed .chev { transform: rotate(-90deg); }
+
+  #panelBody {
+    padding: 4px 14px 14px;
+    max-height: 75vh; overflow-y: auto;
+  }
+  #panel.collapsed #panelBody { display: none; }
+
+  .row { margin: 9px 0; }
+  .row label {
+    display: flex; justify-content: space-between;
+    margin-bottom: 4px;
+    font-size: 11px; color: rgba(200, 212, 245, 0.8);
+  }
+  .row label .val {
+    font-family: Consolas, monospace;
+    color: rgba(140, 220, 255, 0.95);
+  }
+
+  input[type="range"] {
+    width: 100%; height: 18px;
+    appearance: none; -webkit-appearance: none;
+    background: transparent; cursor: pointer;
+  }
+  input[type="range"]::-webkit-slider-runnable-track {
+    height: 4px; border-radius: 2px;
+    background: linear-gradient(90deg, rgba(60,90,200,0.55), rgba(190,80,255,0.55));
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    appearance: none; -webkit-appearance: none;
+    width: 13px; height: 13px; border-radius: 50%;
+    margin-top: -4.5px;
+    background: #cfe2ff;
+    box-shadow: 0 0 10px rgba(120, 170, 255, 0.9);
+    border: none;
+  }
+  input[type="range"]::-moz-range-track {
+    height: 4px; border-radius: 2px;
+    background: linear-gradient(90deg, rgba(60,90,200,0.55), rgba(190,80,255,0.55));
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 13px; height: 13px; border-radius: 50%;
+    background: #cfe2ff; border: none;
+    box-shadow: 0 0 10px rgba(120, 170, 255, 0.9);
+  }
+
+  select {
+    width: 100%; padding: 5px 8px;
+    background: rgba(20, 24, 52, 0.8);
+    color: rgba(225, 232, 255, 0.95);
+    border: 1px solid rgba(140, 160, 255, 0.25);
+    border-radius: 7px;
+    font-size: 12px; outline: none; cursor: pointer;
+  }
+
+  .btnRow { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-top: 12px; }
+  .btn {
+    padding: 7px 0;
+    background: rgba(70, 95, 220, 0.18);
+    border: 1px solid rgba(140, 165, 255, 0.3);
+    border-radius: 8px;
+    color: rgba(210, 224, 255, 0.95);
+    font-size: 11.5px; letter-spacing: 0.5px;
+    cursor: pointer;
+    transition: background 0.15s, box-shadow 0.15s;
+  }
+  .btn:hover { background: rgba(95, 125, 255, 0.32); box-shadow: 0 0 14px rgba(100, 140, 255, 0.35); }
+  .btn:active { background: rgba(120, 150, 255, 0.45); }
+  .btn.warn { border-color: rgba(255, 120, 180, 0.35); background: rgba(220, 70, 140, 0.16); }
+  .btn.warn:hover { background: rgba(255, 90, 170, 0.3); box-shadow: 0 0 14px rgba(255, 100, 180, 0.35); }
+
+  .hint {
+    margin-top: 12px; font-size: 10px; line-height: 1.7;
+    color: rgba(170, 185, 220, 0.5);
+    font-family: Consolas, monospace;
+  }
+
+  body.ui-hidden #panel, body.ui-hidden #fps { display: none; }
+
+  /* --- chybová hláška ak WebGL2 nie je dostupné --- */
+  #err {
+    position: fixed; inset: 0;
+    display: none; align-items: center; justify-content: center;
+    color: #f88; font-size: 16px; text-align: center; padding: 30px;
+    z-index: 99;
+  }
+</style>
+</head>
+<body>
+
+<canvas id="glcanvas"></canvas>
+<div id="fps"></div>
+<div id="err">Tvoj prehliadač nepodporuje WebGL2 :(</div>
+
+<div id="panel">
+  <div id="panelHead"><span>⬡ Plasma Controls</span><span class="chev">▼</span></div>
+  <div id="panelBody">
+    <div class="row">
+      <label>Particles <span class="val" id="vCount"></span></label>
+      <input type="range" id="sCount" min="5000" max="300000" step="5000">
+    </div>
+    <div class="row">
+      <label>Attraction <span class="val" id="vAttract"></span></label>
+      <input type="range" id="sAttract" min="0" max="8" step="0.1">
+    </div>
+    <div class="row">
+      <label>Noise scale <span class="val" id="vNScale"></span></label>
+      <input type="range" id="sNScale" min="0.2" max="6" step="0.1">
+    </div>
+    <div class="row">
+      <label>Noise strength <span class="val" id="vNStr"></span></label>
+      <input type="range" id="sNStr" min="0" max="2" step="0.05">
+    </div>
+    <div class="row">
+      <label>Trail length <span class="val" id="vTrail"></span></label>
+      <input type="range" id="sTrail" min="0" max="1" step="0.01">
+    </div>
+    <div class="row">
+      <label>Damping <span class="val" id="vDamp"></span></label>
+      <input type="range" id="sDamp" min="0.90" max="1.0" step="0.001">
+    </div>
+    <div class="row">
+      <label>Bloom <span class="val" id="vBloom"></span></label>
+      <input type="range" id="sBloom" min="0" max="2.5" step="0.05">
+    </div>
+    <div class="row">
+      <label>Theme</label>
+      <select id="selTheme">
+        <option value="plasma">Plasma</option>
+        <option value="aurora">Aurora</option>
+        <option value="inferno">Inferno</option>
+        <option value="mono">Monochrome</option>
+      </select>
+    </div>
+    <div class="row">
+      <label>Boundary</label>
+      <select id="selBoundary">
+        <option value="wrap">Wrap</option>
+        <option value="bounce">Bounce</option>
+      </select>
+    </div>
+    <div class="btnRow">
+      <button class="btn" id="btnPause">Pause</button>
+      <button class="btn" id="btnReset">Reset</button>
+      <button class="btn warn" id="btnExplode">Explosion</button>
+      <button class="btn" id="btnHide">Hide UI</button>
+    </div>
+    <div class="hint">[Space] pause &nbsp;[E] explosion<br>[R] reset &nbsp;&nbsp;&nbsp;[H] hide ui<br>LMB attract · RMB repel</div>
+  </div>
+</div>
+
+<script>
+'use strict';
+/* ================================================================
+ *  PLASMA — interaktívna časticová simulácia (WebGL2)
+ *
+ *  Architektúra:
+ *   1. SHADERY        — GLSL zdrojáky (fyzika + rendering + post-fx)
+ *   2. WEBGL HELPERY  — kompilácia programov, FBO, fullscreen quad
+ *   3. FYZIKA         — GPU simulácia cez transform feedback
+ *                       (ping-pong buffery, velocity verlet, curl šum)
+ *   4. RENDERING      — trail buffer, bloom, chromatická aberácia
+ *   5. UI & VSTUP     — panel, klávesnica, myš, dotyk
+ * ================================================================ */
+
+/* ----------------------------------------------------------------
+ * 1. SHADERY
+ * ---------------------------------------------------------------- */
+
+// 3D simplex šum (Ashima Arts / Ian McEwan, MIT licencia) — zdieľaný kus
+const GLSL_SNOISE = `
+vec3 mod289(vec3 x){ return x - floor(x * (1.0/289.0)) * 289.0; }
+vec4 mod289(vec4 x){ return x - floor(x * (1.0/289.0)) * 289.0; }
+vec4 permute(vec4 x){ return mod289(((x*34.0)+1.0)*x); }
+vec4 taylorInvSqrt(vec4 r){ return 1.79284291400159 - 0.85373472095314 * r; }
+float snoise(vec3 v){
+  const vec2 C = vec2(1.0/6.0, 1.0/3.0);
+  const vec4 D = vec4(0.0, 0.5, 1.0, 2.0);
+  vec3 i  = floor(v + dot(v, C.yyy));
+  vec3 x0 = v - i + dot(i, C.xxx);
+  vec3 g = step(x0.yzx, x0.xyz);
+  vec3 l = 1.0 - g;
+  vec3 i1 = min(g.xyz, l.zxy);
+  vec3 i2 = max(g.xyz, l.zxy);
+  vec3 x1 = x0 - i1 + C.xxx;
+  vec3 x2 = x0 - i2 + C.yyy;
+  vec3 x3 = x0 - D.yyy;
+  i = mod289(i);
+  vec4 p = permute(permute(permute(
+            i.z + vec4(0.0, i1.z, i2.z, 1.0))
+          + i.y + vec4(0.0, i1.y, i2.y, 1.0))
+          + i.x + vec4(0.0, i1.x, i2.x, 1.0));
+  float n_ = 0.142857142857;
+  vec3 ns = n_ * D.wyz - D.xzx;
+  vec4 j = p - 49.0 * floor(p * ns.z * ns.z);
+  vec4 x_ = floor(j * ns.z);
+  vec4 y_ = floor(j - 7.0 * x_);
+  vec4 x = x_ * ns.x + ns.yyyy;
+  vec4 y = y_ * ns.x + ns.yyyy;
+  vec4 h = 1.0 - abs(x) - abs(y);
+  vec4 b0 = vec4(x.xy, y.xy);
+  vec4 b1 = vec4(x.zw, y.zw);
+  vec4 s0 = floor(b0)*2.0 + 1.0;
+  vec4 s1 = floor(b1)*2.0 + 1.0;
+  vec4 sh = -step(h, vec4(0.0));
+  vec4 a0 = b0.xzyw + s0.xzyw*sh.xxyy;
+  vec4 a1 = b1.xzyw + s1.xzyw*sh.zzww;
+  vec3 p0 = vec3(a0.xy, h.x);
+  vec3 p1 = vec3(a0.zw, h.y);
+  vec3 p2 = vec3(a1.xy, h.z);
+  vec3 p3 = vec3(a1.zw, h.w);
+  vec4 norm = taylorInvSqrt(vec4(dot(p0,p0), dot(p1,p1), dot(p2,p2), dot(p3,p3)));
+  p0 *= norm.x; p1 *= norm.y; p2 *= norm.z; p3 *= norm.w;
+  vec4 m = max(0.6 - vec4(dot(x0,x0), dot(x1,x1), dot(x2,x2), dot(x3,x3)), 0.0);
+  m = m * m;
+  return 42.0 * dot(m*m, vec4(dot(p0,x0), dot(p1,x1), dot(p2,x2), dot(p3,x3)));
+}`;
+
+// --- Update shader: fyzika častíc, výstup ide do transform feedbacku ---
+const VS_UPDATE = `#version 300 es
+precision highp float;
+
+in vec4 a_data;               // pos.xy, vel.xy
+
+uniform float u_dt;           // krok simulácie (s)
+uniform float u_time;         // čas pre animáciu šumového poľa
+uniform vec2  u_mouse;        // pozícia kurzora v simulačných súradniciach
+uniform float u_mouseMode;    // 0 = nič, 1 = priťahuj, -1 = odpudzuj
+uniform float u_attraction;   // sila atraktora
+uniform float u_noiseScale;   // mierka curl šumu
+uniform float u_noiseStrength;// sila curl šumu
+uniform float u_damping;      // tlmenie rýchlosti (per-frame faktor)
+uniform vec2  u_bounds;       // polrozmery sveta (aspect, 1)
+uniform float u_boundary;     // 0 = wrap, 1 = bounce
+uniform float u_explosion;    // sila radiálneho impulzu zo stredu
+
+out vec4 v_data;
+
+${GLSL_SNOISE}
+
+// Curl 2D šumového poľa — divergence-free, takže častice "tečú" ako kvapalina.
+// Tretia súradnica šumu je čas => pole sa pomaly preliéva.
+vec2 curlNoise(vec2 p){
+  float e = 0.06;
+  vec3 q = vec3(p * u_noiseScale, u_time * 0.12);
+  float dy = snoise(q + vec3(0.0, e, 0.0)) - snoise(q - vec3(0.0, e, 0.0));
+  float dx = snoise(q + vec3(e, 0.0, 0.0)) - snoise(q - vec3(e, 0.0, 0.0));
+  return vec2(dy, -dx) / (2.0 * e) * 0.12;
+}
+
+// Celkové zrýchlenie v bode p (curl šum + myš + explózia).
+// Inverzný štvorec so softening konštantou, aby sila nedivergovala v nule.
+vec2 accel(vec2 p){
+  vec2 a = curlNoise(p) * u_noiseStrength * 8.0;
+
+  if (u_mouseMode != 0.0) {
+    vec2 d = u_mouse - p;
+    float d2 = dot(d, d) + 0.015;           // softening
+    a += u_mouseMode * u_attraction * 0.55 * d / (d2 * sqrt(d2));
+  }
+
+  if (u_explosion > 0.001) {
+    vec2 d = p + vec2(1e-4, 2e-4);          // stred + epsilon proti deleniu nulou
+    float d2 = dot(d, d) + 0.04;
+    a += normalize(d) * u_explosion / d2;
+  }
+  return a;
+}
+
+void main(){
+  vec2 pos = a_data.xy;
+  vec2 vel = a_data.zw;
+  float dt = u_dt;
+
+  // ---- velocity verlet integrácia ----
+  vec2 a1 = accel(pos);
+  pos += vel * dt + 0.5 * a1 * dt * dt;
+  vec2 a2 = accel(pos);
+  vel = (vel + 0.5 * (a1 + a2) * dt) * u_damping;
+
+  // limit rýchlosti — drží simuláciu stabilnú aj pri extrémnych silách
+  float spd = length(vel);
+  if (spd > 4.0) vel *= 4.0 / spd;
+
+  // ---- hranice sveta ----
+  if (u_boundary < 0.5) {
+    // mäkký wrap — častica preskočí na opačnú stranu
+    if (pos.x >  u_bounds.x) pos.x -= 2.0 * u_bounds.x;
+    if (pos.x < -u_bounds.x) pos.x += 2.0 * u_bounds.x;
+    if (pos.y >  u_bounds.y) pos.y -= 2.0 * u_bounds.y;
+    if (pos.y < -u_bounds.y) pos.y += 2.0 * u_bounds.y;
+  } else {
+    // odraz s útlmom
+    if (abs(pos.x) > u_bounds.x) { pos.x = clamp(pos.x, -u_bounds.x, u_bounds.x); vel.x = -vel.x * 0.75; }
+    if (abs(pos.y) > u_bounds.y) { pos.y = clamp(pos.y, -u_bounds.y, u_bounds.y); vel.y = -vel.y * 0.75; }
+  }
+
+  v_data = vec4(pos, vel);
+}`;
+
+// Update program potrebuje fragment shader, aj keď je rasterizácia vypnutá
+const FS_VOID = `#version 300 es
+precision lowp float;
+out vec4 o;
+void main(){ o = vec4(0.0); }`;
+
+// --- Render shader: point sprite, farba podľa veľkosti rýchlosti ---
+const VS_RENDER = `#version 300 es
+precision highp float;
+in vec4 a_data;
+uniform vec2  u_bounds;
+uniform float u_pointSize;
+out float v_speed;
+void main(){
+  gl_Position = vec4(a_data.xy / u_bounds, 0.0, 1.0);
+  gl_PointSize = u_pointSize;
+  v_speed = length(a_data.zw);
+}`;
+
+const FS_RENDER = `#version 300 es
+precision highp float;
+in float v_speed;
+uniform vec3  u_c0, u_c1, u_c2, u_c3;  // farebný gradient (4 zastávky)
+uniform float u_brightness;
+out vec4 outColor;
+
+// Vlastný gradient: pomalé -> u_c0, rýchle -> u_c3 (biely žiar)
+vec3 gradient(float t){
+  t = clamp(t, 0.0, 1.0);
+  vec3 c = mix(u_c0, u_c1, smoothstep(0.0,  0.35, t));
+  c      = mix(c,    u_c2, smoothstep(0.35, 0.7,  t));
+  c      = mix(c,    u_c3, smoothstep(0.7,  1.0,  t));
+  return c;
+}
+
+void main(){
+  // mäkký kruhový sprite s žiarivým jadrom
+  float d = length(gl_PointCoord - 0.5) * 2.0;
+  float a = smoothstep(1.0, 0.0, d);
+  a *= a;
+  float t = v_speed / 1.3;
+  vec3 col = gradient(t) * (0.6 + t * 1.4);
+  outColor = vec4(col * a * u_brightness, 1.0);
+}`;
+
+// --- Fullscreen vertex shader (jeden veľký trojuholník, bez bufferov) ---
+const VS_QUAD = `#version 300 es
+precision highp float;
+out vec2 v_uv;
+void main(){
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  v_uv = p;
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+// --- Fade pass: priesvitný čierny quad => stopy za časticami ---
+const FS_FADE = `#version 300 es
+precision highp float;
+uniform float u_fade;
+out vec4 outColor;
+void main(){ outColor = vec4(0.0, 0.0, 0.0, u_fade); }`;
+
+// --- Bright pass: vytiahne len žiarivé miesta pre bloom ---
+const FS_BRIGHT = `#version 300 es
+precision highp float;
+in vec2 v_uv;
+uniform sampler2D u_tex;
+uniform float u_threshold;
+out vec4 outColor;
+void main(){
+  vec3 c = texture(u_tex, v_uv).rgb;
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  outColor = vec4(c * smoothstep(u_threshold, u_threshold + 0.6, l), 1.0);
+}`;
+
+// --- Separabilný gaussovský blur (9 tapov, smer cez uniform) ---
+const FS_BLUR = `#version 300 es
+precision highp float;
+in vec2 v_uv;
+uniform sampler2D u_tex;
+uniform vec2 u_dir;      // (1/w, 0) alebo (0, 1/h)
+out vec4 outColor;
+void main(){
+  float w[5];
+  w[0] = 0.227027; w[1] = 0.1945946; w[2] = 0.1216216; w[3] = 0.054054; w[4] = 0.016216;
+  vec3 c = texture(u_tex, v_uv).rgb * w[0];
+  for (int i = 1; i < 5; i++) {
+    vec2 off = u_dir * float(i) * 1.5;
+    c += texture(u_tex, v_uv + off).rgb * w[i];
+    c += texture(u_tex, v_uv - off).rgb * w[i];
+  }
+  outColor = vec4(c, 1.0);
+}`;
+
+// --- Finálny composite: scéna + bloom + chromatická aberácia + tonemap ---
+const FS_COMPOSITE = `#version 300 es
+precision highp float;
+in vec2 v_uv;
+uniform sampler2D u_scene;
+uniform sampler2D u_bloom;
+uniform float u_bloomStrength;
+uniform float u_aberration;
+uniform float u_exposure;
+uniform vec3  u_bg;
+out vec4 outColor;
+void main(){
+  // jemná chromatická aberácia — RGB kanály posunuté radiálne od stredu
+  vec2 off = (v_uv - 0.5) * u_aberration;
+  vec3 scene;
+  scene.r = texture(u_scene, v_uv + off).r;
+  scene.g = texture(u_scene, v_uv).g;
+  scene.b = texture(u_scene, v_uv - off).b;
+
+  vec3 col = scene + texture(u_bloom, v_uv).rgb * u_bloomStrength;
+
+  // filmový exponenciálny tonemap — pekný HDR rolloff do bielej
+  col = vec3(1.0) - exp(-col * u_exposure);
+
+  // jemná vinetácia nech to "sedí" v ráme
+  float vig = 1.0 - 0.30 * pow(length(v_uv - 0.5) * 1.35, 2.2);
+  col *= vig;
+
+  col += u_bg;   // tmavomodré pozadie #050510
+  outColor = vec4(col, 1.0);
+}`;
+
+/* ----------------------------------------------------------------
+ * 2. WEBGL HELPERY
+ * ---------------------------------------------------------------- */
+
+const canvas = document.getElementById('glcanvas');
+const gl = canvas.getContext('webgl2', {
+  antialias: false, depth: false, stencil: false, alpha: false,
+  powerPreference: 'high-performance',
+});
+if (!gl) {
+  document.getElementById('err').style.display = 'flex';
+  throw new Error('WebGL2 not supported');
+}
+
+// HDR render targety, ak ich GPU podporuje (RGBA16F), inak fallback na RGBA8
+const hasHalfFloat = !!gl.getExtension('EXT_color_buffer_float') ||
+                     !!gl.getExtension('EXT_color_buffer_half_float');
+
+function compileShader(type, src) {
+  const sh = gl.createShader(type);
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+    throw new Error('Shader error:\n' + gl.getShaderInfoLog(sh));
+  }
+  return sh;
+}
+
+// Zlinkuje program; tfVaryings != null => transform feedback výstupy
+function createProgram(vsSrc, fsSrc, tfVaryings) {
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compileShader(gl.VERTEX_SHADER, vsSrc));
+  gl.attachShader(prog, compileShader(gl.FRAGMENT_SHADER, fsSrc));
+  gl.bindAttribLocation(prog, 0, 'a_data');   // rovnaký layout pre update aj render
+  if (tfVaryings) gl.transformFeedbackVaryings(prog, tfVaryings, gl.INTERLEAVED_ATTRIBS);
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    throw new Error('Link error:\n' + gl.getProgramInfoLog(prog));
+  }
+  return prog;
+}
+
+// Cache uniform lokácií, nech sa nepýtame GPU každý frame
+function uniformMap(prog) {
+  const map = { _prog: prog };
+  const n = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) {
+    const info = gl.getActiveUniform(prog, i);
+    map[info.name] = gl.getUniformLocation(prog, info.name);
+  }
+  return map;
+}
+
+// Framebuffer s textúrou (HDR ak sa dá)
+function createFBO(w, h) {
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  if (hasHalfFloat) {
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+  } else {
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  }
+  const fbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return { fbo, tex, w, h };
+}
+
+function deleteFBO(f) {
+  if (!f) return;
+  gl.deleteFramebuffer(f.fbo);
+  gl.deleteTexture(f.tex);
+}
+
+// Programy + uniformy
+const progUpdate    = uniformMap(createProgram(VS_UPDATE, FS_VOID, ['v_data']));
+const progRender    = uniformMap(createProgram(VS_RENDER, FS_RENDER));
+const progFade      = uniformMap(createProgram(VS_QUAD, FS_FADE));
+const progBright    = uniformMap(createProgram(VS_QUAD, FS_BRIGHT));
+const progBlur      = uniformMap(createProgram(VS_QUAD, FS_BLUR));
+const progComposite = uniformMap(createProgram(VS_QUAD, FS_COMPOSITE));
+
+// Prázdne VAO pre fullscreen passy (vrcholy generuje gl_VertexID)
+const quadVao = gl.createVertexArray();
+
+/* ----------------------------------------------------------------
+ * 3. FYZIKA — stav častíc na GPU, ping-pong cez transform feedback
+ * ---------------------------------------------------------------- */
+
+const IS_TOUCH = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
+
+// Predvolené parametre simulácie (na mobile menej častíc)
+const params = {
+  count:         IS_TOUCH ? 15000 : 100000,
+  attraction:    2.5,
+  noiseScale:    1.6,
+  noiseStrength: 0.40,
+  trail:         0.85,     // 0..1, vyššie = dlhšie stopy
+  damping:       0.985,    // bázový faktor pri 60 fps
+  bloom:         0.95,
+  boundary:      0,        // 0 wrap, 1 bounce
+  theme:         'plasma',
+};
+
+// Farebné témy: 4 zastávky gradientu (pomalé -> rýchle častice)
+const THEMES = {
+  plasma:  [[0.05, 0.08, 0.55], [0.00, 0.75, 1.00], [1.00, 0.20, 0.90], [1.00, 0.97, 0.92]],
+  aurora:  [[0.01, 0.15, 0.20], [0.05, 0.80, 0.45], [0.30, 0.95, 0.85], [0.85, 1.00, 0.95]],
+  inferno: [[0.25, 0.02, 0.05], [0.90, 0.25, 0.02], [1.00, 0.75, 0.10], [1.00, 1.00, 0.85]],
+  mono:    [[0.12, 0.13, 0.16], [0.40, 0.42, 0.48], [0.75, 0.77, 0.82], [1.00, 1.00, 1.00]],
+};
+
+const sim = {
+  bufs: [null, null],   // ping-pong GPU buffery [pos.xy, vel.xy] * count
+  vaos: [null, null],
+  tfs:  [null, null],   // transform feedback objekty (zapisujú do opačného bufferu)
+  cur:  0,              // index aktuálneho zdrojového bufferu
+  count: 0,
+  aspect: 1,
+};
+
+// (Re)alokácia bufferov s náhodným počiatočným stavom
+function initParticles(count) {
+  for (let i = 0; i < 2; i++) {
+    if (sim.bufs[i]) gl.deleteBuffer(sim.bufs[i]);
+    if (sim.vaos[i]) gl.deleteVertexArray(sim.vaos[i]);
+    if (sim.tfs[i])  gl.deleteTransformFeedback(sim.tfs[i]);
+  }
+
+  // Počiatočný stav: rovnomerne po obrazovke, mierna náhodná rýchlosť
+  const data = new Float32Array(count * 4);
+  const a = sim.aspect;
+  for (let i = 0; i < count; i++) {
+    data[i * 4 + 0] = (Math.random() * 2 - 1) * a;
+    data[i * 4 + 1] = (Math.random() * 2 - 1);
+    data[i * 4 + 2] = (Math.random() * 2 - 1) * 0.08;
+    data[i * 4 + 3] = (Math.random() * 2 - 1) * 0.08;
+  }
+
+  for (let i = 0; i < 2; i++) {
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_COPY);
+    sim.bufs[i] = buf;
+
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
+    sim.vaos[i] = vao;
+  }
+  gl.bindVertexArray(null);
+  gl.bindBuffer(gl.ARRAY_BUFFER, null);
+
+  // TF objekt i zapisuje do bufferu i (čítať budeme z toho druhého)
+  for (let i = 0; i < 2; i++) {
+    const tf = gl.createTransformFeedback();
+    gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, tf);
+    gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, sim.bufs[i]);
+    sim.tfs[i] = tf;
+  }
+  gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
+
+  sim.count = count;
+  sim.cur = 0;
+}
+
+// Jeden simulačný krok na GPU (rasterizácia vypnutá)
+function stepPhysics(dt) {
+  const dst = 1 - sim.cur;
+  gl.useProgram(progUpdate._prog);
+
+  gl.uniform1f(progUpdate.u_dt, dt);
+  gl.uniform1f(progUpdate.u_time, state.simTime);
+  gl.uniform2f(progUpdate.u_mouse, input.x, input.y);
+  gl.uniform1f(progUpdate.u_mouseMode, input.mode);
+  gl.uniform1f(progUpdate.u_attraction, params.attraction);
+  gl.uniform1f(progUpdate.u_noiseScale, params.noiseScale);
+  gl.uniform1f(progUpdate.u_noiseStrength, params.noiseStrength);
+  // tlmenie prepočítané tak, aby bolo nezávislé od frameratu
+  gl.uniform1f(progUpdate.u_damping, Math.pow(params.damping, dt * 60));
+  gl.uniform2f(progUpdate.u_bounds, sim.aspect, 1);
+  gl.uniform1f(progUpdate.u_boundary, params.boundary);
+  gl.uniform1f(progUpdate.u_explosion, state.explosion);
+
+  gl.enable(gl.RASTERIZER_DISCARD);
+  gl.bindVertexArray(sim.vaos[sim.cur]);
+  gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, sim.tfs[dst]);
+  gl.beginTransformFeedback(gl.POINTS);
+  gl.drawArrays(gl.POINTS, 0, sim.count);
+  gl.endTransformFeedback();
+  gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
+  gl.disable(gl.RASTERIZER_DISCARD);
+
+  sim.cur = dst;
+}
+
+/* ----------------------------------------------------------------
+ * 4. RENDERING — trail buffer -> bright pass -> blur -> composite
+ * ---------------------------------------------------------------- */
+
+let trailFBO = null;           // plné rozlíšenie, drží stopy (nemaže sa)
+let bloomFBO = [null, null];   // štvrtinové rozlíšenie, ping-pong pre blur
+
+const state = {
+  paused: false,
+  simTime: 0,
+  explosion: 0,
+  pointSize: 2,
+  brightness: 0.3,
+};
+
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);  // DPR strop na 2
+  const w = Math.max(1, Math.floor(window.innerWidth * dpr));
+  const h = Math.max(1, Math.floor(window.innerHeight * dpr));
+  if (canvas.width === w && canvas.height === h && trailFBO) return;
+
+  canvas.width = w;
+  canvas.height = h;
+  sim.aspect = w / h;
+
+  deleteFBO(trailFBO);
+  deleteFBO(bloomFBO[0]);
+  deleteFBO(bloomFBO[1]);
+  trailFBO = createFBO(w, h);
+  const bw = Math.max(1, w >> 2), bh = Math.max(1, h >> 2);
+  bloomFBO[0] = createFBO(bw, bh);
+  bloomFBO[1] = createFBO(bw, bh);
+
+  // veľkosť bodu škálovaná podľa rozlíšenia
+  state.pointSize = Math.max(1.5, Math.min(4.0, h / 480));
+}
+
+// Jas jednej častice klesá s počtom — celková energia scény ostáva stabilná
+function computeBrightness() {
+  state.brightness = Math.min(1.0, Math.max(0.05, 0.32 * Math.sqrt(40000 / sim.count)));
+}
+
+function drawFullscreen() {
+  gl.bindVertexArray(quadVao);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+function renderFrame(accumulate) {
+  const theme = THEMES[params.theme];
+
+  if (accumulate) {
+    // ---- 1) fade: stmav trail buffer => stopy ----
+    gl.bindFramebuffer(gl.FRAMEBUFFER, trailFBO.fbo);
+    gl.viewport(0, 0, trailFBO.w, trailFBO.h);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(progFade._prog);
+    // mapovanie slidera: dlhé stopy = malý fade
+    const fade = 0.012 + Math.pow(1 - params.trail, 1.6) * 0.45;
+    gl.uniform1f(progFade.u_fade, fade);
+    drawFullscreen();
+
+    // ---- 2) častice aditívne do trail bufferu ----
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.useProgram(progRender._prog);
+    gl.uniform2f(progRender.u_bounds, sim.aspect, 1);
+    gl.uniform1f(progRender.u_pointSize, state.pointSize);
+    gl.uniform1f(progRender.u_brightness, state.brightness);
+    gl.uniform3fv(progRender.u_c0, theme[0]);
+    gl.uniform3fv(progRender.u_c1, theme[1]);
+    gl.uniform3fv(progRender.u_c2, theme[2]);
+    gl.uniform3fv(progRender.u_c3, theme[3]);
+    gl.bindVertexArray(sim.vaos[sim.cur]);
+    gl.drawArrays(gl.POINTS, 0, sim.count);
+    gl.disable(gl.BLEND);
+  }
+
+  // ---- 3) bright pass do štvrtinového bufferu ----
+  gl.bindFramebuffer(gl.FRAMEBUFFER, bloomFBO[0].fbo);
+  gl.viewport(0, 0, bloomFBO[0].w, bloomFBO[0].h);
+  gl.useProgram(progBright._prog);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, trailFBO.tex);
+  gl.uniform1i(progBright.u_tex, 0);
+  gl.uniform1f(progBright.u_threshold, 0.40);
+  drawFullscreen();
+
+  // ---- 4) separabilný gaussovský blur (2 iterácie H+V) ----
+  gl.useProgram(progBlur._prog);
+  gl.uniform1i(progBlur.u_tex, 0);
+  for (let i = 0; i < 2; i++) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, bloomFBO[1].fbo);
+    gl.bindTexture(gl.TEXTURE_2D, bloomFBO[0].tex);
+    gl.uniform2f(progBlur.u_dir, 1 / bloomFBO[0].w, 0);
+    drawFullscreen();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, bloomFBO[0].fbo);
+    gl.bindTexture(gl.TEXTURE_2D, bloomFBO[1].tex);
+    gl.uniform2f(progBlur.u_dir, 0, 1 / bloomFBO[1].h);
+    drawFullscreen();
+  }
+
+  // ---- 5) composite na obrazovku ----
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.useProgram(progComposite._prog);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, trailFBO.tex);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, bloomFBO[0].tex);
+  gl.uniform1i(progComposite.u_scene, 0);
+  gl.uniform1i(progComposite.u_bloom, 1);
+  gl.uniform1f(progComposite.u_bloomStrength, params.bloom);
+  gl.uniform1f(progComposite.u_aberration, 0.0035);
+  gl.uniform1f(progComposite.u_exposure, 1.25);
+  gl.uniform3f(progComposite.u_bg, 5 / 255, 5 / 255, 16 / 255);
+  drawFullscreen();
+  gl.activeTexture(gl.TEXTURE0);
+}
+
+// ---- hlavná slučka ----
+let lastTime = performance.now();
+let fpsFrames = 0, fpsTime = 0;
+const fpsEl = document.getElementById('fps');
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  resize();
+
+  let dt = (now - lastTime) / 1000;
+  lastTime = now;
+  dt = Math.min(dt, 1 / 30);   // klampni dt, nech tab-switch nespraví "skok"
+
+  // FPS počítadlo (priemer za ~0.5 s)
+  fpsFrames++; fpsTime += dt;
+  if (fpsTime >= 0.5) {
+    const fps = Math.round(fpsFrames / fpsTime);
+    fpsEl.textContent = `${fps} fps\n${(sim.count / 1000).toFixed(0)}k particles`;
+    fpsFrames = 0; fpsTime = 0;
+  }
+
+  const running = !state.paused && dt > 0;
+  if (running) {
+    state.simTime += dt;
+    stepPhysics(dt);
+    // explózia exponenciálne dohasína
+    if (state.explosion > 0) {
+      state.explosion *= Math.pow(0.02, dt);    // dohasne za ~1 s
+      if (state.explosion < 0.05) state.explosion = 0;
+    }
+  }
+  // pri pauze sa obraz zmrazí — preskočí sa fade aj kreslenie častíc
+  renderFrame(running);
+}
+
+/* ----------------------------------------------------------------
+ * 5. UI & VSTUP — myš, dotyk, klávesnica, panel
+ * ---------------------------------------------------------------- */
+
+// Stav kurzora v simulačných súradniciach (x ∈ [-aspect, aspect], y ∈ [-1, 1])
+const input = { x: 0, y: 0, mode: 0 };
+
+function setPointer(clientX, clientY) {
+  input.x = (clientX / window.innerWidth * 2 - 1) * sim.aspect;
+  input.y = -(clientY / window.innerHeight * 2 - 1);
+}
+
+// --- myš: ľavé tlačidlo priťahuje, pravé odpudzuje ---
+canvas.addEventListener('mousedown', (e) => {
+  setPointer(e.clientX, e.clientY);
+  input.mode = (e.button === 2) ? -1 : 1;
+});
+window.addEventListener('mousemove', (e) => setPointer(e.clientX, e.clientY));
+window.addEventListener('mouseup', () => { input.mode = 0; });
+window.addEventListener('blur', () => { input.mode = 0; });
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+// --- dotyk: jeden prst priťahuje, dva prsty odpudzujú ---
+canvas.addEventListener('touchstart', (e) => {
+  e.preventDefault();
+  setPointer(e.touches[0].clientX, e.touches[0].clientY);
+  input.mode = e.touches.length >= 2 ? -1 : 1;
+}, { passive: false });
+canvas.addEventListener('touchmove', (e) => {
+  e.preventDefault();   // zablokuj scroll/zoom gestá
+  setPointer(e.touches[0].clientX, e.touches[0].clientY);
+  input.mode = e.touches.length >= 2 ? -1 : 1;
+}, { passive: false });
+canvas.addEventListener('touchend', (e) => {
+  e.preventDefault();
+  if (e.touches.length === 0) input.mode = 0;
+  else {
+    setPointer(e.touches[0].clientX, e.touches[0].clientY);
+    input.mode = e.touches.length >= 2 ? -1 : 1;
+  }
+}, { passive: false });
+
+// --- akcie ---
+function togglePause() {
+  state.paused = !state.paused;
+  document.getElementById('btnPause').textContent = state.paused ? 'Resume' : 'Pause';
+}
+function triggerExplosion() { state.explosion = 7.0; }
+function resetSim() {
+  initParticles(params.count);
+  computeBrightness();
+  // vyčisti stopy
+  if (trailFBO) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, trailFBO.fbo);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+}
+function toggleUI() { document.body.classList.toggle('ui-hidden'); }
+
+// --- klávesnica ---
+window.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  switch (e.code) {
+    case 'Space': e.preventDefault(); togglePause(); break;
+    case 'KeyE': triggerExplosion(); break;
+    case 'KeyH': toggleUI(); break;
+    case 'KeyR': resetSim(); break;
+  }
+});
+
+// --- prepojenie panelu s parametrami ---
+function bindSlider(sliderId, valueId, get, set, fmt) {
+  const slider = document.getElementById(sliderId);
+  const label = document.getElementById(valueId);
+  slider.value = get();
+  label.textContent = fmt(get());
+  slider.addEventListener('input', () => {
+    set(parseFloat(slider.value));
+    label.textContent = fmt(get());
+  });
+}
+
+bindSlider('sCount', 'vCount',
+  () => params.count,
+  (v) => { params.count = Math.round(v); resetSim(); },
+  (v) => (v / 1000).toFixed(0) + 'k');
+bindSlider('sAttract', 'vAttract', () => params.attraction, (v) => params.attraction = v, (v) => v.toFixed(1));
+bindSlider('sNScale', 'vNScale', () => params.noiseScale, (v) => params.noiseScale = v, (v) => v.toFixed(1));
+bindSlider('sNStr', 'vNStr', () => params.noiseStrength, (v) => params.noiseStrength = v, (v) => v.toFixed(2));
+bindSlider('sTrail', 'vTrail', () => params.trail, (v) => params.trail = v, (v) => v.toFixed(2));
+bindSlider('sDamp', 'vDamp', () => params.damping, (v) => params.damping = v, (v) => v.toFixed(3));
+bindSlider('sBloom', 'vBloom', () => params.bloom, (v) => params.bloom = v, (v) => v.toFixed(2));
+
+document.getElementById('selTheme').addEventListener('change', (e) => { params.theme = e.target.value; });
+document.getElementById('selBoundary').addEventListener('change', (e) => {
+  params.boundary = e.target.value === 'bounce' ? 1 : 0;
+});
+
+document.getElementById('btnPause').addEventListener('click', togglePause);
+document.getElementById('btnReset').addEventListener('click', resetSim);
+document.getElementById('btnExplode').addEventListener('click', triggerExplosion);
+document.getElementById('btnHide').addEventListener('click', toggleUI);
+document.getElementById('panelHead').addEventListener('click', () => {
+  document.getElementById('panel').classList.toggle('collapsed');
+});
+
+/* ----------------------------------------------------------------
+ * ŠTART
+ * ---------------------------------------------------------------- */
+window.addEventListener('resize', resize);
+resize();
+initParticles(params.count);
+computeBrightness();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
